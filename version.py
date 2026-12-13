@@ -4,4 +4,4 @@ Muss zur Version in pyproject.toml und zum Git-Tag eines Releases (vX.Y.Z) passe
 der Release-Workflow (.github/workflows/release.yml) prüft das.
 """
 
-__version__ = "0.1.0"
+__version__ = "0.1.1"
