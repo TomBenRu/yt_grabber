@@ -41,8 +41,15 @@ def self_test() -> int:
 
     from yt_dlp.version import __version__ as ytdlp_version
 
+    from utils.resources import resource_path
     from version import __version__
-    from views.main_window import MainWindow  # noqa: F401 – importiert alle Programmteile
+    from views.main_window import REQUIREMENTS_DOCUMENT, MainWindow  # noqa: F401 – importiert alle Programmteile
+
+    # Mitgelieferte Dateien müssen in der exe enthalten sein
+    missing = [name for name in ("main.ico", REQUIREMENTS_DOCUMENT) if not resource_path(name).is_file()]
+    if missing:
+        print(f"Selbsttest fehlgeschlagen: fehlende Dateien in resources/: {', '.join(missing)}")
+        return 1
 
     print(f"Selbsttest ok: YouTube Grabber {__version__}, yt-dlp {ytdlp_version}, {ssl.OPENSSL_VERSION}")
     return 0

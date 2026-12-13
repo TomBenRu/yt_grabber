@@ -26,12 +26,15 @@ from models.video_info import VideoInfo
 from services.updater import UpdateInfo, UpdateManager, can_install_updates
 from version import __version__
 from viewmodels.main_viewmodel import MainViewModel
+from views.document_dialog import DocumentDialog
 from views.download_item_widget import DownloadItemWidget
 from views.settings_dialog import SettingsDialog
 from views.update_dialog import UpdateChoice, UpdateDialog
 
 # Verzögerung der automatischen Update-Prüfung nach dem Start (Millisekunden)
 UPDATE_CHECK_DELAY_MS = 3000
+# Dokument in resources/, das unter Hilfe → Anforderungen und Risiken angezeigt wird
+REQUIREMENTS_DOCUMENT = "anforderungen_und_risiken.md"
 
 
 class MainWindow(QMainWindow):
@@ -71,9 +74,15 @@ class MainWindow(QMainWindow):
 
         help_menu = self.menuBar().addMenu("&Hilfe")
 
+        requirements_action = QAction("&Anforderungen und Risiken…", self)
+        requirements_action.triggered.connect(self._on_requirements_clicked)
+        help_menu.addAction(requirements_action)
+
         update_action = QAction("Nach &Updates suchen…", self)
         update_action.triggered.connect(lambda: self.update_manager.check(manual=True))
         help_menu.addAction(update_action)
+
+        help_menu.addSeparator()
 
         about_action = QAction("Ü&ber YouTube Grabber…", self)
         about_action.triggered.connect(self._on_about_clicked)
@@ -246,6 +255,9 @@ class MainWindow(QMainWindow):
     def _on_update_failed(self, error: str) -> None:
         self._close_update_progress()
         QMessageBox.warning(self, "Update fehlgeschlagen", error)
+
+    def _on_requirements_clicked(self) -> None:
+        DocumentDialog("Anforderungen und Risiken", REQUIREMENTS_DOCUMENT, self).exec()
 
     def _on_about_clicked(self) -> None:
         QMessageBox.about(

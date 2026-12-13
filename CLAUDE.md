@@ -45,8 +45,9 @@ MVVM-Aufbau, Einstiegspunkt ist `main.py`:
 - `models/` – Datenklassen (`VideoInfo`)
 - `services/` – Logik ohne UI: `DownloadManager` (yt-dlp, Download-Threads, Abbruch), `MetadataHandler`, `updater` (Selbst-Update über GitHub Releases)
 - `viewmodels/` – `MainViewModel`: verbindet Services mit der UI, speichert Einstellungen per `QSettings`
-- `views/` – PySide6-Fenster und -Dialoge (`MainWindow`, `DownloadItemWidget`, `SettingsDialog`, `UpdateDialog`)
-- `utils/` – Hilfsfunktionen (URL-Prüfung, Dateinamen, Firefox-Profile)
+- `views/` – PySide6-Fenster und -Dialoge (`MainWindow`, `DownloadItemWidget`, `SettingsDialog`, `UpdateDialog`, `DocumentDialog`)
+- `utils/` – Hilfsfunktionen (URL-Prüfung, Dateinamen, Firefox-Profile, Pfade zu `resources/`)
+- `resources/` – Symbol und Hilfetexte; wird in die exe eingepackt. `anforderungen_und_risiken.md` erscheint unter *Hilfe → Anforderungen und Risiken* und ist zugleich die ausführliche Fassung für die `README.md` – Änderungen nur dort vornehmen.
 - `version.py` – Versionsnummer der App (`__version__`)
 
 Downloads laufen in eigenen Threads; die Kommunikation mit der UI erfolgt über Qt-Signale.
