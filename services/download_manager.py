@@ -1,5 +1,7 @@
 """Download-Manager für YouTube-Videos mit High-Quality (DASH) Support."""
 
+import glob
+import re
 import uuid
 import threading
 from pathlib import Path
@@ -26,6 +28,9 @@ DEFAULT_COOKIE_BROWSER = "firefox"
 
 # JavaScript-Runtime zum Lösen der YouTube-Challenges (Node.js muss installiert sein).
 JS_RUNTIME = "node"
+
+# Einzelstream vor dem Zusammenfügen, z. B. "Titel.f399.mp4" oder "Titel.f251-drc.webm"
+_INTERMEDIATE_STREAM_RE = re.compile(r"\.f[0-9A-Za-z_-]+\.[0-9A-Za-z]+$")
 
 
 class DownloadManager(QObject):
@@ -140,13 +145,16 @@ class DownloadManager(QObject):
 
         self.status_changed.emit(task_id, "downloading")
 
+        # Von yt-dlp angelegte Dateien (für das Aufräumen bei Abbruch)
+        touched_files: set[str] = set()
+
         # 3. yt-dlp Optionen (Konfiguriert für DASH-Merging)
         ydl_opts: _Params = {
             **self._base_opts(),
             "format": self._get_format_selector(quality),
             "outtmpl": str(self.output_dir / "%(title)s.%(ext)s"),
             "merge_output_format": "mp4",  # Kombiniert Video/Audio zu MP4
-            "progress_hooks": [self._make_progress_hook(task_id)],
+            "progress_hooks": [self._make_progress_hook(task_id, touched_files)],
         }
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -168,6 +176,7 @@ class DownloadManager(QObject):
                     self.download_error.emit(task_id, "Download fehlgeschlagen")
 
             except yt_dlp.utils.DownloadCancelled:
+                self._remove_partial_files(touched_files)
                 self.status_changed.emit(task_id, "cancelled")
             except Exception as e:
                 self.download_error.emit(task_id, f"Fehler: {str(e)}")
@@ -216,10 +225,42 @@ class DownloadManager(QObject):
                 status="pending",
             )
 
-    def _make_progress_hook(self, task_id: str):
-        """Erstellt den Hook für Fortschrittsanzeigen."""
+    @staticmethod
+    def _remove_partial_files(touched_files: set[str]) -> None:
+        """
+        Löscht die Zwischendateien eines abgebrochenen Downloads.
+
+        Entfernt werden nur yt-dlp-Zwischendateien: *.part, Fragmente (*.part-FragN),
+        Fragment-Status (*.ytdl) und bereits fertige Einzelstreams vor dem
+        Zusammenfügen (*.f<format>.<ext>). Fertige Videodateien bleiben unangetastet.
+        """
+        candidates: set[Path] = set()
+        for name in touched_files:
+            path = Path(name)
+            candidates.add(path.with_name(path.name + ".ytdl"))
+            candidates.update(path.parent.glob(glob.escape(path.name) + "-Frag*"))
+            if path.suffix == ".part" or _INTERMEDIATE_STREAM_RE.search(path.name):
+                candidates.add(path)
+
+        for path in candidates:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # z. B. noch gesperrt – Aufräumen ist nur Kosmetik
+
+    def _make_progress_hook(self, task_id: str, touched_files: set[str]):
+        """
+        Erstellt den Hook für Fortschrittsanzeigen.
+
+        Merkt sich zusätzlich in touched_files alle Dateien, die yt-dlp für diesen
+        Task anlegt, damit sie bei einem Abbruch gelöscht werden können.
+        """
 
         def progress_hook(d):
+            for key in ("tmpfilename", "filename"):
+                if d.get(key):
+                    touched_files.add(d[key])
+
             # Offizieller Weg, einen laufenden yt-dlp-Download zu unterbrechen
             if self._is_cancelled(task_id):
                 raise yt_dlp.utils.DownloadCancelled()
