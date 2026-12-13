@@ -58,6 +58,8 @@ class DownloadManager(QObject):
         self.max_workers = max_workers
         self.active_downloads: dict[str, threading.Thread] = {}
         self.download_opts: dict[str, yt_dlp.YoutubeDL] = {}
+        # Abbruch-Signal je Task; wird vom Worker-Thread im Fortschritts-Hook geprüft
+        self._cancel_events: dict[str, threading.Event] = {}
 
         # Flag, um zu prüfen, ob FFmpeg bereits im System-Pfad registriert wurde
         self._ffmpeg_ready = False
@@ -76,11 +78,43 @@ class DownloadManager(QObject):
             daemon=True,
         )
         self.active_downloads[task_id] = thread
+        self._cancel_events[task_id] = threading.Event()
         thread.start()
 
         return task_id
 
+    def cancel_download(self, task_id: str) -> bool:
+        """
+        Fordert den Abbruch eines Downloads an.
+
+        yt-dlp lässt sich nicht sofort stoppen: Der Worker bricht beim nächsten
+        Fortschritts-Update ab bzw. startet den Download nach der
+        Metadaten-Abfrage gar nicht erst.
+
+        Returns:
+            True, wenn der Task noch läuft und der Abbruch angefordert wurde.
+        """
+        event = self._cancel_events.get(task_id)
+        if event is None:
+            return False
+        event.set()
+        return True
+
+    def _is_cancelled(self, task_id: str) -> bool:
+        """Prüft, ob für den Task ein Abbruch angefordert wurde."""
+        event = self._cancel_events.get(task_id)
+        return event is not None and event.is_set()
+
     def _download_worker(self, task_id: str, url: str, quality: str) -> None:
+        """Thread-Einstieg: führt den Download aus und räumt danach immer auf."""
+        try:
+            self._run_download(task_id, url, quality)
+        finally:
+            self.active_downloads.pop(task_id, None)
+            self.download_opts.pop(task_id, None)
+            self._cancel_events.pop(task_id, None)
+
+    def _run_download(self, task_id: str, url: str, quality: str) -> None:
         """Kern-Logik für den Download im Hintergrund."""
 
         # 1. FFmpeg Initialisierung (nur beim allerersten Aufruf nötig)
@@ -97,6 +131,11 @@ class DownloadManager(QObject):
                 self.info_extracted.emit(task_id, video_info)
         except Exception as e:
             self.download_error.emit(task_id, f"Metadaten-Fehler: {e}")
+            return
+
+        # Abbruch während der Metadaten-Abfrage: Download gar nicht erst starten
+        if self._is_cancelled(task_id):
+            self.status_changed.emit(task_id, "cancelled")
             return
 
         self.status_changed.emit(task_id, "downloading")
@@ -132,9 +171,6 @@ class DownloadManager(QObject):
                 self.status_changed.emit(task_id, "cancelled")
             except Exception as e:
                 self.download_error.emit(task_id, f"Fehler: {str(e)}")
-            finally:
-                self.active_downloads.pop(task_id, None)
-                self.download_opts.pop(task_id, None)
 
     def _base_opts(self) -> "_Params":
         """Gemeinsame yt-dlp-Optionen für Metadaten-Abfrage und Download."""
@@ -184,6 +220,10 @@ class DownloadManager(QObject):
         """Erstellt den Hook für Fortschrittsanzeigen."""
 
         def progress_hook(d):
+            # Offizieller Weg, einen laufenden yt-dlp-Download zu unterbrechen
+            if self._is_cancelled(task_id):
+                raise yt_dlp.utils.DownloadCancelled()
+
             if d["status"] == "downloading":
                 total = d.get("total_bytes") or d.get("total_bytes_estimate", 0)
                 downloaded = d.get("downloaded_bytes", 0)
