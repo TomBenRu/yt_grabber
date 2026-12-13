@@ -17,6 +17,10 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    env:
+      # Wie lokal das von uv verwaltete Python verwenden, nicht das auf dem Server
+      # vorinstallierte (anderer Build, andere OpenSSL-DLL-Namen)
+      UV_PYTHON_PREFERENCE: only-managed
     steps:
       - uses: actions/checkout@v7
 
@@ -58,11 +62,20 @@ jobs:
       - name: exe prüfen (OpenSSL-DLLs und Selbsttest)
         shell: pwsh
         run: |
+          # Jede eingepackte OpenSSL-DLL muss mit der gleichnamigen DLL von Python übereinstimmen
+          # (Dateinamen unterscheiden sich je nach Python-Build, daher keine festen Namen)
           $dlls = uv run python -c "import os, sys; print(os.path.join(sys.base_prefix, 'DLLs'))"
-          foreach ($dll in 'libssl-3-x64.dll', 'libcrypto-3-x64.dll') {
-            $built = (Get-FileHash "dist/yt_grabber/_internal/$dll").Hash
-            $python = (Get-FileHash (Join-Path $dlls $dll)).Hash
-            if ($built -ne $python) { Write-Error "$dll stammt nicht aus Python ($dlls)"; exit 1 }
+          $bundled = Get-ChildItem dist/yt_grabber/_internal -File | Where-Object { $_.Name -match '^lib(ssl|crypto)-.*\.dll$' }
+          if (-not $bundled) { Write-Error "Keine OpenSSL-DLLs in der exe gefunden"; exit 1 }
+          foreach ($dll in $bundled) {
+            $reference = Join-Path $dlls $dll.Name
+            if (-not (Test-Path -LiteralPath $reference)) {
+              Write-Error "$($dll.Name) fehlt in Pythons DLLs-Ordner ($dlls) - fremde Herkunft"; exit 1
+            }
+            if ((Get-FileHash $dll.FullName).Hash -ne (Get-FileHash $reference).Hash) {
+              Write-Error "$($dll.Name) unterscheidet sich von Pythons DLL ($dlls)"; exit 1
+            }
+            "$($dll.Name): stimmt mit Python überein"
           }
           $output = & dist/yt_grabber/yt_grabber.exe --self-test 2>&1
           $output
