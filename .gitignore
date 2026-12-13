@@ -1,0 +1,20 @@
+# Python-Bytecode
+__pycache__/
+*.py[cod]
+
+# Virtuelle Umgebung (uv)
+.venv/
+
+# Build-Artefakte (uv build, auto-py-to-exe)
+build/
+dist/
+output/
+*.egg-info/
+
+# Test- und Tool-Caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# IDE (PyCharm) – lokale, rechnerspezifische Einstellungen
+.idea/
