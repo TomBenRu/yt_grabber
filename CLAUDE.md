@@ -41,12 +41,29 @@ uv run pytest
 MVVM-Aufbau, Einstiegspunkt ist `main.py`:
 
 - `models/` – Datenklassen (`VideoInfo`)
-- `services/` – Logik ohne UI: `DownloadManager` (yt-dlp, Download-Threads, Abbruch), `MetadataHandler`
+- `services/` – Logik ohne UI: `DownloadManager` (yt-dlp, Download-Threads, Abbruch), `MetadataHandler`, `updater` (Selbst-Update über GitHub Releases)
 - `viewmodels/` – `MainViewModel`: verbindet Services mit der UI, speichert Einstellungen per `QSettings`
-- `views/` – PySide6-Fenster und -Dialoge (`MainWindow`, `DownloadItemWidget`, `SettingsDialog`)
-- `utils/` – Hilfsfunktionen (URL-Prüfung, Dateinamen)
+- `views/` – PySide6-Fenster und -Dialoge (`MainWindow`, `DownloadItemWidget`, `SettingsDialog`, `UpdateDialog`)
+- `utils/` – Hilfsfunktionen (URL-Prüfung, Dateinamen, Firefox-Profile)
+- `version.py` – Versionsnummer der App (`__version__`)
 
 Downloads laufen in eigenen Threads; die Kommunikation mit der UI erfolgt über Qt-Signale.
+
+## Releases und Selbst-Update
+
+Die gebaute exe prüft beim Start das neueste GitHub-Release, lädt nach Rückfrage die ZIP-Datei (SHA-256 geprüft) und tauscht ihren Programmordner über ein PowerShell-Hilfsskript aus (Log: `%TEMP%\yt_grabber_update.log`). Beim Start mit `uv run` gibt es keine automatische Prüfung; *Hilfe → Nach Updates suchen* prüft und verweist auf die Release-Seite.
+
+`yt_grabber.exe --self-test` lädt alle Module ohne Fenster und beendet sich (vom Workflow genutzt).
+
+**Lokale Builds:** PyInstaller sammelt OpenSSL-DLLs aus dem `PATH` ein. Steht dort eine fremde OpenSSL (z. B. Gits `mingw64\bin` in Git Bash), scheitert `import ssl` in der exe. Vor dem Bauen Pythons `DLLs`-Ordner an den Anfang des `PATH` setzen (siehe Workflow) und mit `--self-test` prüfen.
+
+Neue Version veröffentlichen:
+
+1. Version in `version.py` **und** `pyproject.toml` anheben (z. B. `0.2.0`), committen und pushen.
+2. Tag setzen und pushen: `git tag v0.2.0 && git push origin v0.2.0`
+3. Der Workflow `.github/workflows/release.yml` baut die exe und veröffentlicht `yt_grabber-0.2.0-windows.zip` als Release.
+
+Die App muss in einem Ordner ohne Administratorrechte liegen (z. B. unter `%LOCALAPPDATA%`), sonst schlägt das Update fehl.
 
 ## Laufzeit-Voraussetzungen
 
