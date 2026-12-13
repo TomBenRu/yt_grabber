@@ -7,7 +7,7 @@ import time
 import uuid
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Optional, cast
 
 import yt_dlp
 import yt_dlp.utils
@@ -16,7 +16,9 @@ import static_ffmpeg  # Automatisches Management der FFmpeg-Binaries
 from PySide6.QtCore import QObject, Signal
 
 if TYPE_CHECKING:
-    from yt_dlp import _Params  # nur in den typeshed-Stubs vorhanden
+    # nur in den typeshed-Stubs vorhanden
+    from yt_dlp import _Params
+    from yt_dlp.extractor.common import _InfoDict
 
 # Hinweis: Diese Klassen müssen in deinem Projektpfad vorhanden sein
 from models.video_info import VideoInfo
@@ -191,27 +193,10 @@ class DownloadManager(QObject):
             )
             return
 
-        # 2. Metadaten extrahieren
-        video_info: Optional[VideoInfo] = None
-        try:
-            video_info = self._extract_info(task_id, url)
-            if video_info:
-                self.info_extracted.emit(task_id, video_info)
-        except Exception as e:
-            self.download_error.emit(task_id, f"Metadaten-Fehler: {e}")
-            return
-
-        # Abbruch während der Metadaten-Abfrage: Download gar nicht erst starten
-        if self._is_cancelled(task_id):
-            self.status_changed.emit(task_id, "cancelled")
-            return
-
-        self.status_changed.emit(task_id, "downloading")
-
         # Von yt-dlp angelegte Dateien (für das Aufräumen bei Abbruch)
         touched_files: set[str] = set()
 
-        # 3. yt-dlp Optionen (Konfiguriert für DASH-Merging)
+        # 2. yt-dlp Optionen (Konfiguriert für DASH-Merging)
         ydl_opts: _Params = {
             **self._base_opts(),
             "format": self._get_format_selector(quality),
@@ -222,10 +207,35 @@ class DownloadManager(QObject):
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
             self.download_opts[task_id] = ydl
-            try:
-                info = ydl.extract_info(url, download=True)
 
-                if info and video_info:
+            # 3. Metadaten abfragen – die einzige Anfrage an YouTube für dieses Video.
+            #    Dieselben Daten werden anschließend für den Download verwendet.
+            try:
+                info = ydl.extract_info(url, download=False)
+            except Exception as e:
+                self.download_error.emit(task_id, f"Metadaten-Fehler: {e}")
+                return
+            if not info:
+                self.download_error.emit(task_id, "Metadaten-Fehler: keine Daten erhalten")
+                return
+
+            video_info = self._to_video_info(info, url)
+            self.info_extracted.emit(task_id, video_info)
+
+            # Abbruch während der Metadaten-Abfrage: Download gar nicht erst starten
+            if self._is_cancelled(task_id):
+                self.status_changed.emit(task_id, "cancelled")
+                return
+
+            self.status_changed.emit(task_id, "downloading")
+
+            try:
+                # 4. Herunterladen ohne erneute Abfrage. Wie yt-dlp bei --load-info-json:
+                #    Ergebnisse der ersten Format-Auswahl entfernen, dann erneut verarbeiten.
+                clean_info = cast("_InfoDict", ydl.sanitize_info(info, remove_private_keys=True))
+                info = ydl.process_ie_result(clean_info, download=True)
+
+                if info:
                     # Finale Daten für das VideoInfo-Objekt
                     video_info.filename = ydl.prepare_filename(info)
                     video_info.filepath = str(self.output_dir / video_info.filename)
@@ -278,24 +288,21 @@ class DownloadManager(QObject):
         }
         return quality_map.get(quality, "bestvideo+bestaudio/best")
 
-    def _extract_info(self, task_id: str, url: str) -> Optional[VideoInfo]:
-        """Extrahiert Video-Informationen ohne Download."""
-        with yt_dlp.YoutubeDL(self._base_opts()) as ydl:
-            info = ydl.extract_info(url, download=False)
-            if not info: return None
-
-            return VideoInfo(
-                video_id=info.get("id", ""),
-                title=info.get("title", "Unbekannt"),
-                uploader=info.get("uploader", "Unbekannt"),
-                upload_date=info.get("upload_date"),
-                duration=info.get("duration", 0),
-                thumbnail_url=info.get("thumbnail", ""),
-                filename=f"{FileHelper.sanitize_filename(info.get('title', 'video'))}.mp4",
-                quality="best",
-                url=url,
-                status="pending",
-            )
+    @staticmethod
+    def _to_video_info(info: "_InfoDict", url: str) -> VideoInfo:
+        """Erstellt ein VideoInfo-Objekt aus den von yt-dlp gelieferten Metadaten."""
+        return VideoInfo(
+            video_id=info.get("id", ""),
+            title=info.get("title", "Unbekannt"),
+            uploader=info.get("uploader", "Unbekannt"),
+            upload_date=info.get("upload_date"),
+            duration=info.get("duration", 0),
+            thumbnail_url=info.get("thumbnail", ""),
+            filename=f"{FileHelper.sanitize_filename(info.get('title', 'video'))}.mp4",
+            quality="best",
+            url=url,
+            status="pending",
+        )
 
     @staticmethod
     def _remove_partial_files(touched_files: set[str]) -> None:
