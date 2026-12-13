@@ -17,7 +17,11 @@ def main() -> int:
     app.setStyle("Fusion")
 
     # Import hier, um zirkuläre Importe zu vermeiden
+    from services.updater import cleanup_after_update
     from views.main_window import MainWindow
+
+    # Sicherung bzw. Reste eines vorherigen Updates entfernen
+    cleanup_after_update()
 
     window = MainWindow()
     window.setWindowIcon(QIcon(os.path.join(os.path.dirname(__file__), "resources", "main.ico")))
@@ -26,5 +30,23 @@ def main() -> int:
     return app.exec()
 
 
+def self_test() -> int:
+    """
+    Lädt alle Module der Anwendung ohne Fenster und beendet sich.
+
+    Prüft im Release-Workflow, ob die gebaute exe vollständig ist
+    (z. B. passende OpenSSL-DLLs für ssl/yt-dlp, Qt-Plugins).
+    """
+    import ssl
+
+    from yt_dlp.version import __version__ as ytdlp_version
+
+    from version import __version__
+    from views.main_window import MainWindow  # noqa: F401 – importiert alle Programmteile
+
+    print(f"Selbsttest ok: YouTube Grabber {__version__}, yt-dlp {ytdlp_version}, {ssl.OPENSSL_VERSION}")
+    return 0
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(self_test() if "--self-test" in sys.argv else main())

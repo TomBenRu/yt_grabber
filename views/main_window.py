@@ -1,8 +1,11 @@
 """Main Window GUI für YouTube Grabber."""
 
-from PySide6.QtCore import Qt
+from typing import Optional
+
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
+    QApplication,
     QComboBox,
     QDialog,
     QHBoxLayout,
@@ -12,6 +15,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QScrollArea,
     QVBoxLayout,
@@ -19,9 +23,15 @@ from PySide6.QtWidgets import (
 )
 
 from models.video_info import VideoInfo
+from services.updater import UpdateInfo, UpdateManager, can_install_updates
+from version import __version__
 from viewmodels.main_viewmodel import MainViewModel
 from views.download_item_widget import DownloadItemWidget
 from views.settings_dialog import SettingsDialog
+from views.update_dialog import UpdateChoice, UpdateDialog
+
+# Verzögerung der automatischen Update-Prüfung nach dem Start (Millisekunden)
+UPDATE_CHECK_DELAY_MS = 3000
 
 
 class MainWindow(QMainWindow):
@@ -32,13 +42,23 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         self.view_model = MainViewModel()
+        self._update_progress: Optional[QProgressDialog] = None
 
-        self.setWindowTitle("YouTube Grabber")
+        self.setWindowTitle(f"YouTube Grabber {__version__}")
         self.setMinimumSize(800, 600)
 
         self._setup_menu()
         self._setup_ui()
         self._connect_signals()
+        self._connect_update_signals()
+
+        # Automatische Update-Prüfung nur in der gebauten exe
+        if can_install_updates():
+            QTimer.singleShot(UPDATE_CHECK_DELAY_MS, lambda: self.update_manager.check(manual=False))
+
+    @property
+    def update_manager(self) -> UpdateManager:
+        return self.view_model.update_manager
 
     def _setup_menu(self) -> None:
         """Richtet die Menüleiste ein."""
@@ -48,6 +68,16 @@ class MainWindow(QMainWindow):
         settings_action.setShortcut(QKeySequence("Ctrl+,"))
         settings_action.triggered.connect(self._on_settings_clicked)
         extras_menu.addAction(settings_action)
+
+        help_menu = self.menuBar().addMenu("&Hilfe")
+
+        update_action = QAction("Nach &Updates suchen…", self)
+        update_action.triggered.connect(lambda: self.update_manager.check(manual=True))
+        help_menu.addAction(update_action)
+
+        about_action = QAction("Ü&ber YouTube Grabber…", self)
+        about_action.triggered.connect(self._on_about_clicked)
+        help_menu.addAction(about_action)
 
     def _setup_ui(self) -> None:
         """Richtet die UI-Komponenten ein."""
@@ -135,6 +165,98 @@ class MainWindow(QMainWindow):
         # URL-Eingabe leeren
         self.url_input.clear()
         self.status_label.setText("Download wird gestartet...")
+
+    # ----------------------------------------------------------------- Updates
+
+    def _connect_update_signals(self) -> None:
+        """Verbindet die Update-Signale (Slots laufen im GUI-Thread)."""
+        self.update_manager.update_available.connect(self._on_update_available)
+        self.update_manager.no_update.connect(self._on_no_update)
+        self.update_manager.check_failed.connect(self._on_update_check_failed)
+        self.update_manager.download_progress.connect(self._on_update_progress)
+        self.update_manager.update_ready.connect(self._on_update_ready)
+        self.update_manager.update_failed.connect(self._on_update_failed)
+        self.update_manager.update_cancelled.connect(self._close_update_progress)
+
+    def _on_update_available(self, info: UpdateInfo, manual: bool) -> None:
+        """Zeigt den Update-Dialog (bei automatischer Prüfung nicht für übersprungene Versionen)."""
+        if not manual and info.version == self.view_model.skipped_update_version:
+            return
+
+        dialog = UpdateDialog(
+            info, can_install_updates(), self.view_model.get_active_count(), self
+        )
+        dialog.exec()
+
+        if dialog.choice is UpdateChoice.SKIP:
+            self.view_model.skip_update_version(info.version)
+        elif dialog.choice is UpdateChoice.INSTALL:
+            self._start_update_download(info)
+
+    def _on_no_update(self, manual: bool) -> None:
+        if manual:
+            QMessageBox.information(
+                self, "Keine Updates", f"Sie verwenden die neueste Version ({__version__})."
+            )
+
+    def _on_update_check_failed(self, error: str, manual: bool) -> None:
+        # Bei der automatischen Prüfung still bleiben – die App funktioniert ja weiter
+        if manual:
+            QMessageBox.warning(self, "Update-Prüfung fehlgeschlagen", error)
+
+    def _start_update_download(self, info: UpdateInfo) -> None:
+        progress = QProgressDialog(f"Lade Version {info.version} herunter…", "Abbrechen", 0, 0, self)
+        progress.setWindowTitle("Update")
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.canceled.connect(self.update_manager.cancel_download)
+        progress.show()
+        self._update_progress = progress
+        self.update_manager.download(info)
+
+    def _on_update_progress(self, done: int, total: int) -> None:
+        if self._update_progress is None:
+            return
+        if total > 0:
+            # In KB rechnen, damit große Dateien nicht den int-Bereich des Dialogs sprengen
+            self._update_progress.setMaximum(total // 1024)
+            self._update_progress.setValue(done // 1024)
+
+    def _close_update_progress(self) -> None:
+        if self._update_progress is not None:
+            # close() löst sonst "canceled" aus
+            self._update_progress.canceled.disconnect()
+            self._update_progress.close()
+            self._update_progress = None
+
+    def _on_update_ready(self, new_dir: str) -> None:
+        """Download fertig: laufende Downloads abbrechen, Installer starten, App beenden."""
+        self._close_update_progress()
+        if self.update_manager.is_cancelled:
+            return  # im letzten Moment abgebrochen – kein Neustart
+        self.view_model.cancel_active_downloads()
+        try:
+            self.update_manager.install_and_quit(new_dir)
+        except OSError as e:
+            QMessageBox.warning(self, "Update fehlgeschlagen", f"Installer konnte nicht starten: {e}")
+            return
+        QApplication.quit()
+
+    def _on_update_failed(self, error: str) -> None:
+        self._close_update_progress()
+        QMessageBox.warning(self, "Update fehlgeschlagen", error)
+
+    def _on_about_clicked(self) -> None:
+        QMessageBox.about(
+            self,
+            "Über YouTube Grabber",
+            f"<b>YouTube Grabber</b> {__version__}<br><br>"
+            "YouTube-Downloader auf Basis von yt-dlp und PySide6.<br>"
+            '<a href="https://github.com/TomBenRu/yt_grabber">github.com/TomBenRu/yt_grabber</a>',
+        )
+
+    # ------------------------------------------------------------- Einstellungen
 
     def _on_settings_clicked(self) -> None:
         """Öffnet den Einstellungsdialog und übernimmt die Änderungen."""

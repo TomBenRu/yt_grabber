@@ -9,12 +9,15 @@ from PySide6.QtCore import QObject, QSettings, Signal
 from models.video_info import VideoInfo
 from services.download_manager import DEFAULT_COOKIE_BROWSER, DownloadManager
 from services.metadata_handler import MetadataHandler
+from services.updater import UpdateManager
 from utils.url_validator import UrlValidator
 
 # QSettings-Schlüssel für den Cookie-Browser ("" = keine Cookies)
 SETTINGS_KEY_COOKIE_BROWSER = "cookies/browser"
 # QSettings-Schlüssel für den Firefox-Profilordner ("" = automatisch)
 SETTINGS_KEY_COOKIE_PROFILE = "cookies/profile"
+# QSettings-Schlüssel für eine im Update-Dialog übersprungene Version
+SETTINGS_KEY_SKIPPED_VERSION = "updates/skipped_version"
 
 
 class MainViewModel(QObject):
@@ -44,6 +47,7 @@ class MainViewModel(QObject):
             cookie_profile=self._load_setting(SETTINGS_KEY_COOKIE_PROFILE, ""),
         )
         self.metadata_handler = MetadataHandler()
+        self.update_manager = UpdateManager()
 
         # Download-Tracking
         self.downloads: dict[str, VideoInfo] = {}
@@ -145,6 +149,21 @@ class MainViewModel(QObject):
     def get_all_downloads(self) -> list[tuple[str, VideoInfo]]:
         """Gibt alle Downloads zurück."""
         return list(self.downloads.items())
+
+    @property
+    def skipped_update_version(self) -> Optional[str]:
+        """Version, die bei der automatischen Update-Prüfung ignoriert wird."""
+        return self._load_setting(SETTINGS_KEY_SKIPPED_VERSION, "")
+
+    def skip_update_version(self, version: str) -> None:
+        """Merkt sich eine Version, die nicht mehr automatisch angeboten werden soll."""
+        self.settings.setValue(SETTINGS_KEY_SKIPPED_VERSION, version)
+
+    def cancel_active_downloads(self) -> None:
+        """Bricht alle laufenden und wartenden Downloads ab (z. B. vor einem Update)."""
+        for task_id, video in list(self.downloads.items()):
+            if video.status in ("pending", "downloading"):
+                self.cancel_download(task_id)
 
     def get_active_count(self) -> int:
         """Gibt die Anzahl aktiver Downloads zurück."""
