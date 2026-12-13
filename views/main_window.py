@@ -138,9 +138,13 @@ class MainWindow(QMainWindow):
 
     def _on_settings_clicked(self) -> None:
         """Öffnet den Einstellungsdialog und übernimmt die Änderungen."""
-        dialog = SettingsDialog(self.view_model.cookie_browser, self)
+        dialog = SettingsDialog(
+            self.view_model.cookie_browser, self.view_model.cookie_profile, self
+        )
         if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.view_model.set_cookie_browser(dialog.selected_cookie_browser())
+            self.view_model.set_cookie_settings(
+                dialog.selected_cookie_browser(), dialog.selected_cookie_profile()
+            )
             self.status_label.setText("Einstellungen gespeichert")
 
     def _on_download_added(self, task_id: str, video_info: VideoInfo) -> None:

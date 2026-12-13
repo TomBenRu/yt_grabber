@@ -51,7 +51,8 @@ Downloads laufen in eigenen Threads; die Kommunikation mit der UI erfolgt über 
 ## Laufzeit-Voraussetzungen
 
 - **Node.js** muss installiert sein: yt-dlp braucht eine JavaScript-Runtime für YouTube (`JS_RUNTIME` in `services/download_manager.py`).
-- **Browser-Cookies**: Wegen der YouTube-Bot-Prüfung liest yt-dlp die Cookies aus einem Browser, in dem man bei YouTube eingeloggt ist. Standard ist Firefox; änderbar unter *Extras → Einstellungen*.
+- **Browser-Cookies**: Wegen der YouTube-Bot-Prüfung liest yt-dlp die Cookies aus einem Browser. Standard ist Firefox; Browser und Firefox-Profil sind unter *Extras → Einstellungen* wählbar. Ist ein Login nötig, ein separates Google-Konto in einem eigenen Firefox-Profil verwenden (Schutz des Hauptkontos vor Sperren).
+- **Kontoschonung**: Höchstens `MAX_PARALLEL_DOWNLOADS` Downloads gleichzeitig, mit zufälliger Pause (`START_PAUSE_SECONDS`) zwischen den Starts (beides in `services/download_manager.py`).
 - **FFmpeg** wird über `static-ffmpeg` beim ersten Start automatisch heruntergeladen.
 
 ## Wichtige Hinweise

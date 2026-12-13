@@ -1,7 +1,9 @@
 """Download-Manager für YouTube-Videos mit High-Quality (DASH) Support."""
 
 import glob
+import random
 import re
+import time
 import uuid
 import threading
 from pathlib import Path
@@ -29,6 +31,13 @@ DEFAULT_COOKIE_BROWSER = "firefox"
 # JavaScript-Runtime zum Lösen der YouTube-Challenges (Node.js muss installiert sein).
 JS_RUNTIME = "node"
 
+# Schonung des YouTube-Kontos: Viele gleichzeitige Anfragen wirken wie ein Bot.
+# Höchstens so viele Downloads (inkl. Metadaten-Abfrage) laufen gleichzeitig ...
+MAX_PARALLEL_DOWNLOADS = 2
+# ... und zwischen zwei Download-Starts liegt ein zufälliger Abstand (Sekunden).
+# Ein einzelner Download startet sofort.
+START_PAUSE_SECONDS = (5.0, 10.0)
+
 # Einzelstream vor dem Zusammenfügen, z. B. "Titel.f399.mp4" oder "Titel.f251-drc.webm"
 _INTERMEDIATE_STREAM_RE = re.compile(r"\.f[0-9A-Za-z_-]+\.[0-9A-Za-z]+$")
 
@@ -46,14 +55,19 @@ class DownloadManager(QObject):
     def __init__(
         self,
         output_dir: Optional[Path] = None,
-        max_workers: int = 3,
+        max_workers: int = MAX_PARALLEL_DOWNLOADS,
         cookie_browser: Optional[str] = DEFAULT_COOKIE_BROWSER,
+        cookie_profile: Optional[str] = None,
+        start_pause: tuple[float, float] = START_PAUSE_SECONDS,
     ):
         super().__init__()
 
         # yt-dlp-Name des Browsers für Cookies (z. B. "firefox"); None = keine Cookies.
         # Wird bei jedem neuen Download gelesen, Änderungen gelten also sofort.
         self.cookie_browser = cookie_browser
+        # Pfad zum Firefox-Profilordner; None = yt-dlp wählt das zuletzt benutzte Profil.
+        # Wird nur für Firefox verwendet.
+        self.cookie_profile = cookie_profile
 
         # Stellt sicher, dass FFmpeg im Pfad der Anwendung verfügbar ist.
         # Beim allerersten Start lädt dieses Paket die Binaries automatisch herunter.
@@ -61,6 +75,11 @@ class DownloadManager(QObject):
 
         self.output_dir = output_dir or Path.home() / "Downloads"
         self.max_workers = max_workers
+        self.start_pause = start_pause
+        # Freie Download-Plätze und frühester Zeitpunkt für den nächsten Start
+        self._slots = threading.BoundedSemaphore(max_workers)
+        self._start_lock = threading.Lock()
+        self._next_start = 0.0  # time.monotonic()
         self.active_downloads: dict[str, threading.Thread] = {}
         self.download_opts: dict[str, yt_dlp.YoutubeDL] = {}
         # Abbruch-Signal je Task; wird vom Worker-Thread im Fortschritts-Hook geprüft
@@ -110,10 +129,43 @@ class DownloadManager(QObject):
         event = self._cancel_events.get(task_id)
         return event is not None and event.is_set()
 
+    def _wait_for_slot(self, task_id: str) -> bool:
+        """
+        Wartet auf einen freien Download-Platz und den Mindestabstand zum letzten Start.
+
+        Returns:
+            True, wenn der Download starten darf (Platz ist dann belegt);
+            False, wenn er währenddessen abgebrochen wurde (Platz ist frei).
+        """
+        cancel_event = self._cancel_events[task_id]
+
+        # Freien Platz abwarten, dabei regelmäßig auf Abbruch prüfen
+        while not self._slots.acquire(timeout=0.5):
+            if cancel_event.is_set():
+                return False
+
+        # Startzeit reservieren: frühestens jetzt, sonst nach dem vorherigen Start + Pause
+        with self._start_lock:
+            now = time.monotonic()
+            start_at = max(now, self._next_start)
+            self._next_start = start_at + random.uniform(*self.start_pause)
+
+        # Pause abwarten; event.wait kehrt bei Abbruch sofort zurück
+        if cancel_event.wait(start_at - now) or cancel_event.is_set():
+            self._slots.release()
+            return False
+        return True
+
     def _download_worker(self, task_id: str, url: str, quality: str) -> None:
-        """Thread-Einstieg: führt den Download aus und räumt danach immer auf."""
+        """Thread-Einstieg: wartet auf einen Platz, lädt herunter und räumt immer auf."""
         try:
-            self._run_download(task_id, url, quality)
+            if not self._wait_for_slot(task_id):
+                self.status_changed.emit(task_id, "cancelled")
+                return
+            try:
+                self._run_download(task_id, url, quality)
+            finally:
+                self._slots.release()
         finally:
             self.active_downloads.pop(task_id, None)
             self.download_opts.pop(task_id, None)
@@ -127,6 +179,17 @@ class DownloadManager(QObject):
             self.status_changed.emit(task_id, "Preparing FFmpeg (Initial setup)...")
             static_ffmpeg.add_paths()  # Lädt Binaries falls nötig
             self._ffmpeg_ready = True
+
+        # Gewähltes Firefox-Profil muss existieren. Kein stilles Ausweichen auf das
+        # zuletzt benutzte Profil – das könnte das Hauptkonto statt des Zweitkontos sein.
+        profile = self._firefox_profile()
+        if profile and not Path(profile).is_dir():
+            self.download_error.emit(
+                task_id,
+                f"Firefox-Profil nicht gefunden: {profile}\n"
+                "Bitte unter Extras → Einstellungen ein anderes Profil wählen.",
+            )
+            return
 
         # 2. Metadaten extrahieren
         video_info: Optional[VideoInfo] = None
@@ -189,8 +252,17 @@ class DownloadManager(QObject):
             "js_runtimes": {JS_RUNTIME: {}},
         }
         if self.cookie_browser:
-            opts["cookiesfrombrowser"] = (self.cookie_browser,)
+            profile = self._firefox_profile()
+            opts["cookiesfrombrowser"] = (
+                (self.cookie_browser, profile) if profile else (self.cookie_browser,)
+            )
         return opts
+
+    def _firefox_profile(self) -> Optional[str]:
+        """Gewähltes Firefox-Profil (Ordnerpfad), nur wenn Firefox der Cookie-Browser ist."""
+        if self.cookie_browser == "firefox" and self.cookie_profile:
+            return self.cookie_profile
+        return None
 
     def _get_format_selector(self, quality: str) -> str:
         """Erzwingt das Herunterladen von separaten Video- und Audiostreams."""

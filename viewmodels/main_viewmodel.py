@@ -13,6 +13,8 @@ from utils.url_validator import UrlValidator
 
 # QSettings-Schlüssel für den Cookie-Browser ("" = keine Cookies)
 SETTINGS_KEY_COOKIE_BROWSER = "cookies/browser"
+# QSettings-Schlüssel für den Firefox-Profilordner ("" = automatisch)
+SETTINGS_KEY_COOKIE_PROFILE = "cookies/profile"
 
 
 class MainViewModel(QObject):
@@ -37,7 +39,9 @@ class MainViewModel(QObject):
 
         # Services initialisieren
         self.download_manager = DownloadManager(
-            self.output_dir, cookie_browser=self._load_cookie_browser()
+            self.output_dir,
+            cookie_browser=self._load_setting(SETTINGS_KEY_COOKIE_BROWSER, DEFAULT_COOKIE_BROWSER),
+            cookie_profile=self._load_setting(SETTINGS_KEY_COOKIE_PROFILE, ""),
         )
         self.metadata_handler = MetadataHandler()
 
@@ -60,14 +64,21 @@ class MainViewModel(QObject):
         """Browser, aus dem Cookies gelesen werden (yt-dlp-Name), oder None."""
         return self.download_manager.cookie_browser
 
-    def set_cookie_browser(self, browser: Optional[str]) -> None:
-        """Setzt den Cookie-Browser für künftige Downloads und speichert ihn."""
-        self.download_manager.cookie_browser = browser
-        self.settings.setValue(SETTINGS_KEY_COOKIE_BROWSER, browser or "")
+    @property
+    def cookie_profile(self) -> Optional[str]:
+        """Firefox-Profilordner für Cookies, oder None (automatisch)."""
+        return self.download_manager.cookie_profile
 
-    def _load_cookie_browser(self) -> Optional[str]:
-        """Lädt den gespeicherten Cookie-Browser (Standard: Firefox)."""
-        value = self.settings.value(SETTINGS_KEY_COOKIE_BROWSER, DEFAULT_COOKIE_BROWSER, type=str)
+    def set_cookie_settings(self, browser: Optional[str], profile: Optional[str]) -> None:
+        """Setzt Cookie-Browser und -Profil für künftige Downloads und speichert beides."""
+        self.download_manager.cookie_browser = browser
+        self.download_manager.cookie_profile = profile
+        self.settings.setValue(SETTINGS_KEY_COOKIE_BROWSER, browser or "")
+        self.settings.setValue(SETTINGS_KEY_COOKIE_PROFILE, profile or "")
+
+    def _load_setting(self, key: str, default: str) -> Optional[str]:
+        """Lädt eine Text-Einstellung; ein leerer Wert ergibt None."""
+        value = self.settings.value(key, default, type=str)
         return str(value) if value else None
 
     def add_download(self, url: str, quality: str = "best") -> Optional[str]:
