@@ -3,7 +3,7 @@
 import uuid
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
 import yt_dlp
 import yt_dlp.utils
@@ -11,10 +11,21 @@ import static_ffmpeg  # Automatisches Management der FFmpeg-Binaries
 
 from PySide6.QtCore import QObject, Signal
 
+if TYPE_CHECKING:
+    from yt_dlp import _Params  # nur in den typeshed-Stubs vorhanden
+
 # Hinweis: Diese Klassen müssen in deinem Projektpfad vorhanden sein
 from models.video_info import VideoInfo
 from utils.file_helper import FileHelper
 from utils.url_validator import UrlValidator
+
+# Browser, aus dem yt-dlp die YouTube-Cookies liest (Umgehung der Bot-Prüfung).
+# Voraussetzung: In diesem Browser ist man bei YouTube eingeloggt.
+# Firefox ist unter Windows am zuverlässigsten (Chrome/Edge verschlüsseln ihre Cookies).
+COOKIE_BROWSER = "firefox"
+
+# JavaScript-Runtime zum Lösen der YouTube-Challenges (Node.js muss installiert sein).
+JS_RUNTIME = "node"
 
 
 class DownloadManager(QObject):
@@ -82,13 +93,12 @@ class DownloadManager(QObject):
         self.status_changed.emit(task_id, "downloading")
 
         # 3. yt-dlp Optionen (Konfiguriert für DASH-Merging)
-        ydl_opts = {
+        ydl_opts: _Params = {
+            **self._base_opts(),
             "format": self._get_format_selector(quality),
             "outtmpl": str(self.output_dir / "%(title)s.%(ext)s"),
             "merge_output_format": "mp4",  # Kombiniert Video/Audio zu MP4
             "progress_hooks": [self._make_progress_hook(task_id)],
-            "quiet": True,
-            "no_warnings": True,
         }
 
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
@@ -117,6 +127,16 @@ class DownloadManager(QObject):
                 self.active_downloads.pop(task_id, None)
                 self.download_opts.pop(task_id, None)
 
+    @staticmethod
+    def _base_opts() -> "_Params":
+        """Gemeinsame yt-dlp-Optionen für Metadaten-Abfrage und Download."""
+        return {
+            "quiet": True,
+            "no_warnings": True,
+            "cookiesfrombrowser": (COOKIE_BROWSER,),
+            "js_runtimes": {JS_RUNTIME: {}},
+        }
+
     def _get_format_selector(self, quality: str) -> str:
         """Erzwingt das Herunterladen von separaten Video- und Audiostreams."""
         # 'bestvideo+bestaudio' erlaubt Auflösungen > 720p
@@ -133,8 +153,7 @@ class DownloadManager(QObject):
 
     def _extract_info(self, task_id: str, url: str) -> Optional[VideoInfo]:
         """Extrahiert Video-Informationen ohne Download."""
-        ydl_opts = {"quiet": True, "no_warnings": True}
-        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        with yt_dlp.YoutubeDL(self._base_opts()) as ydl:
             info = ydl.extract_info(url, download=False)
             if not info: return None
 
