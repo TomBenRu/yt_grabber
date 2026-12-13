@@ -22,8 +22,13 @@ jobs:
 
       - uses: astral-sh/setup-uv@v7
 
+      # Python-Version kommt aus .python-version (3.14). Ohne diese Festlegung nimmt uv
+      # das auf dem Server vorinstallierte neueste Python (z. B. 3.15), das PyInstaller
+      # noch nicht unterstützt.
       - name: Abhängigkeiten installieren
-        run: uv sync --locked
+        run: |
+          uv sync --locked
+          uv run python --version
 
       - name: Version prüfen (Tag = version.py = pyproject.toml)
         shell: pwsh

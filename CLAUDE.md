@@ -6,6 +6,8 @@ Dieses Dokument bietet Orientierung für Claude Code beim Arbeiten mit diesem Re
 
 "yt-grabber" ist ein YouTube-Downloader mit grafischer Oberfläche (PySide6), der intern yt-dlp verwendet. Es verwendet `pyproject.toml` für die Projektkonfiguration und erfordert Python >= 3.14. **uv** ist der Package-Manager für dieses Projekt.
 
+Die Python-Version ist in `.python-version` auf **3.14** festgelegt: PyInstaller unterstützt Python 3.15 noch nicht (Build-Fehler `KeyError: 'LOAD_CONST_IMMORTAL'`). Erst anheben, wenn PyInstaller 3.15 unterstützt.
+
 ## Entwicklungsumgebung einrichten
 
 ```bash
@@ -59,7 +61,7 @@ Die gebaute exe prüft beim Start das neueste GitHub-Release, lädt nach Rückfr
 
 Neue Version veröffentlichen:
 
-1. Version in `version.py` **und** `pyproject.toml` anheben (z. B. `0.2.0`), committen und pushen.
+1. Version in `version.py` **und** `pyproject.toml` anheben (z. B. `0.2.0`), dann `uv lock` ausführen (`uv.lock` enthält die Projektversion; sonst scheitert `uv sync --locked` im Workflow). Alles committen und pushen.
 2. Tag setzen und pushen: `git tag v0.2.0 && git push origin v0.2.0`
 3. Der Workflow `.github/workflows/release.yml` baut die exe und veröffentlicht `yt_grabber-0.2.0-windows.zip` als Release.
 
