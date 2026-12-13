@@ -4,12 +4,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QSettings, Signal
 
 from models.video_info import VideoInfo
-from services.download_manager import DownloadManager
+from services.download_manager import DEFAULT_COOKIE_BROWSER, DownloadManager
 from services.metadata_handler import MetadataHandler
 from utils.url_validator import UrlValidator
+
+# QSettings-Schlüssel für den Cookie-Browser ("" = keine Cookies)
+SETTINGS_KEY_COOKIE_BROWSER = "cookies/browser"
 
 
 class MainViewModel(QObject):
@@ -29,8 +32,13 @@ class MainViewModel(QObject):
         super().__init__()
         self.output_dir = output_dir or Path.home() / "Downloads"
 
+        # Persistente Einstellungen (Organisation/App-Name werden in main.py gesetzt)
+        self.settings = QSettings()
+
         # Services initialisieren
-        self.download_manager = DownloadManager(self.output_dir)
+        self.download_manager = DownloadManager(
+            self.output_dir, cookie_browser=self._load_cookie_browser()
+        )
         self.metadata_handler = MetadataHandler()
 
         # Download-Tracking
@@ -46,6 +54,21 @@ class MainViewModel(QObject):
         self.download_manager.status_changed.connect(self._on_status_changed)
         self.download_manager.download_finished.connect(self._on_download_finished)
         self.download_manager.download_error.connect(self._on_download_error)
+
+    @property
+    def cookie_browser(self) -> Optional[str]:
+        """Browser, aus dem Cookies gelesen werden (yt-dlp-Name), oder None."""
+        return self.download_manager.cookie_browser
+
+    def set_cookie_browser(self, browser: Optional[str]) -> None:
+        """Setzt den Cookie-Browser für künftige Downloads und speichert ihn."""
+        self.download_manager.cookie_browser = browser
+        self.settings.setValue(SETTINGS_KEY_COOKIE_BROWSER, browser or "")
+
+    def _load_cookie_browser(self) -> Optional[str]:
+        """Lädt den gespeicherten Cookie-Browser (Standard: Firefox)."""
+        value = self.settings.value(SETTINGS_KEY_COOKIE_BROWSER, DEFAULT_COOKIE_BROWSER, type=str)
+        return str(value) if value else None
 
     def add_download(self, url: str, quality: str = "best") -> Optional[str]:
         """

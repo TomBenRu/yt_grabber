@@ -19,10 +19,10 @@ from models.video_info import VideoInfo
 from utils.file_helper import FileHelper
 from utils.url_validator import UrlValidator
 
-# Browser, aus dem yt-dlp die YouTube-Cookies liest (Umgehung der Bot-Prüfung).
+# Standard-Browser, aus dem yt-dlp die YouTube-Cookies liest (Umgehung der Bot-Prüfung).
 # Voraussetzung: In diesem Browser ist man bei YouTube eingeloggt.
 # Firefox ist unter Windows am zuverlässigsten (Chrome/Edge verschlüsseln ihre Cookies).
-COOKIE_BROWSER = "firefox"
+DEFAULT_COOKIE_BROWSER = "firefox"
 
 # JavaScript-Runtime zum Lösen der YouTube-Challenges (Node.js muss installiert sein).
 JS_RUNTIME = "node"
@@ -38,8 +38,17 @@ class DownloadManager(QObject):
     download_error = Signal(str, str)  # task_id, error_message
     info_extracted = Signal(str, object)  # task_id, VideoInfo
 
-    def __init__(self, output_dir: Optional[Path] = None, max_workers: int = 3):
+    def __init__(
+        self,
+        output_dir: Optional[Path] = None,
+        max_workers: int = 3,
+        cookie_browser: Optional[str] = DEFAULT_COOKIE_BROWSER,
+    ):
         super().__init__()
+
+        # yt-dlp-Name des Browsers für Cookies (z. B. "firefox"); None = keine Cookies.
+        # Wird bei jedem neuen Download gelesen, Änderungen gelten also sofort.
+        self.cookie_browser = cookie_browser
 
         # Stellt sicher, dass FFmpeg im Pfad der Anwendung verfügbar ist.
         # Beim allerersten Start lädt dieses Paket die Binaries automatisch herunter.
@@ -127,15 +136,16 @@ class DownloadManager(QObject):
                 self.active_downloads.pop(task_id, None)
                 self.download_opts.pop(task_id, None)
 
-    @staticmethod
-    def _base_opts() -> "_Params":
+    def _base_opts(self) -> "_Params":
         """Gemeinsame yt-dlp-Optionen für Metadaten-Abfrage und Download."""
-        return {
+        opts: _Params = {
             "quiet": True,
             "no_warnings": True,
-            "cookiesfrombrowser": (COOKIE_BROWSER,),
             "js_runtimes": {JS_RUNTIME: {}},
         }
+        if self.cookie_browser:
+            opts["cookiesfrombrowser"] = (self.cookie_browser,)
+        return opts
 
     def _get_format_selector(self, quality: str) -> str:
         """Erzwingt das Herunterladen von separaten Video- und Audiostreams."""

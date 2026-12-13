@@ -1,8 +1,10 @@
 """Main Window GUI für YouTube Grabber."""
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QComboBox,
+    QDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (
 from models.video_info import VideoInfo
 from viewmodels.main_viewmodel import MainViewModel
 from views.download_item_widget import DownloadItemWidget
+from views.settings_dialog import SettingsDialog
 
 
 class MainWindow(QMainWindow):
@@ -33,8 +36,18 @@ class MainWindow(QMainWindow):
         self.setWindowTitle("YouTube Grabber")
         self.setMinimumSize(800, 600)
 
+        self._setup_menu()
         self._setup_ui()
         self._connect_signals()
+
+    def _setup_menu(self) -> None:
+        """Richtet die Menüleiste ein."""
+        extras_menu = self.menuBar().addMenu("&Extras")
+
+        settings_action = QAction("&Einstellungen…", self)
+        settings_action.setShortcut(QKeySequence("Ctrl+,"))
+        settings_action.triggered.connect(self._on_settings_clicked)
+        extras_menu.addAction(settings_action)
 
     def _setup_ui(self) -> None:
         """Richtet die UI-Komponenten ein."""
@@ -122,6 +135,13 @@ class MainWindow(QMainWindow):
         # URL-Eingabe leeren
         self.url_input.clear()
         self.status_label.setText("Download wird gestartet...")
+
+    def _on_settings_clicked(self) -> None:
+        """Öffnet den Einstellungsdialog und übernimmt die Änderungen."""
+        dialog = SettingsDialog(self.view_model.cookie_browser, self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.view_model.set_cookie_browser(dialog.selected_cookie_browser())
+            self.status_label.setText("Einstellungen gespeichert")
 
     def _on_download_added(self, task_id: str, video_info: VideoInfo) -> None:
         """Wird aufgerufen wenn ein Download zur Warteschlange hinzugefügt wurde."""
